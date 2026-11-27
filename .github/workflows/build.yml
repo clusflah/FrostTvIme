@@ -79,7 +79,7 @@ jobs:
             /tmp/librime-src/deps/opencc/src/CMakeLists.txt || true
 
           # 移除 SOVERSION 后缀，避免 Android 6.0 动态加载器寻找 librime.so.1 失败
-          sed -i '/SOVERSION/d; /VERSION/d' /tmp/librime-src/src/CMakeLists.txt
+          sed -i '/^[[:space:]]*SOVERSION /d; /^[[:space:]]*VERSION /d' /tmp/librime-src/src/CMakeLists.txt
 
           mkdir -p tv-ime/src/main/cpp/include
           cp /tmp/librime-src/src/rime_api.h tv-ime/src/main/cpp/include/rime_api.h
