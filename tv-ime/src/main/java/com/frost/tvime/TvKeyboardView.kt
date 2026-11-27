@@ -22,7 +22,9 @@ class TvKeyboardView(
     private val onBackspace: () -> Unit,
     private val onClear: () -> Unit,
     private val onSpace: () -> Unit,
-    private val onAction: () -> Unit
+    private val onAction: () -> Unit,
+    private val onEnglishCaseChange: (uppercase: Boolean) -> Unit = {},
+    private val onModeChange: (LayoutMode) -> Unit = {}
 ) : View(context) {
 
     enum class LayoutMode { PINYIN_14, PINYIN_26, ENGLISH_26, SYMBOL }
@@ -63,6 +65,8 @@ class TvKeyboardView(
     private var qrFocused = false
     private var qrZoomed = false
     private var englishUppercase = false
+    val isEnglishUppercase: Boolean
+        get() = englishUppercase
     private var candIndex = 0
     private var keyRow = 0
     private var keyCol = 0
@@ -149,6 +153,7 @@ class TvKeyboardView(
         if (keyCol >= cols) keyCol = cols - 1
         inCandidateBar = false
         qrFocused = false
+        onModeChange(target)
         invalidate()
     }
 
@@ -424,6 +429,7 @@ class TvKeyboardView(
             "123" -> { onClear(); switchMode(LayoutMode.SYMBOL) }
             "大写" -> {
                 englishUppercase = !englishUppercase
+                onEnglishCaseChange(englishUppercase)
                 invalidate()
             }
             "分词'" -> onCharKey('\'', true)

@@ -177,6 +177,36 @@ jobs:
           cp "${RIME_WORK}"/build/*.yaml "${ASSET_RIME}/build/"
           cp "${RIME_WORK}/build/default.yaml" "${ASSET_RIME}/default.yaml"
 
+          # 从 rime-frost 自带英文词库提取纯字母小写词表供 TV 英文直输预测使用
+          python3 - "${RIME_WORK}" "${ASSET_RIME}/en_words.txt" <<'PY'
+          import os, re, sys
+          work_dir, out_path = sys.argv[1], sys.argv[2]
+          words = set()
+          pat = re.compile(r'^[a-zA-Z]{2,24}$')
+          for fname in ("en_dicts/en.dict.yaml", "en_dicts/en_ext.dict.yaml"):
+              fpath = os.path.join(work_dir, fname)
+              if not os.path.isfile(fpath):
+                  continue
+              in_body = False
+              with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+                  for line in f:
+                      s = line.strip()
+                      if not in_body:
+                          if s == "...":
+                              in_body = True
+                          continue
+                      if not s or s.startswith("#"):
+                          continue
+                      token = s.split("\t", 1)[0].strip()
+                      if pat.match(token):
+                          words.add(token.lower())
+          sorted_words = sorted(words)
+          with open(out_path, "w", encoding="utf-8") as out:
+              out.write("\n".join(sorted_words) + "\n")
+          print(f"Generated {len(sorted_words)} English prediction words -> {out_path}")
+          PY
+          test -s "${ASSET_RIME}/en_words.txt"
+
       - name: Cache Fallback CI Keystore
         if: env.HAS_SECRET_KEYSTORE != 'true'
         env:
