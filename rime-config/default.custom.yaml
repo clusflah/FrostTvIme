@@ -1,0 +1,5 @@
+patch:
+  schema_list:
+    - schema: rime_frost_14key
+    - schema: rime_frost
+  menu/page_size: 6

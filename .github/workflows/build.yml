@@ -1,0 +1,242 @@
+name: Build Frost TV IME & Companion
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  NDK_VERSION: "26.3.11579264"
+  CMAKE_VERSION: "3.22.1"
+  LIBRIME_TAG: "1.11.2"
+
+jobs:
+  build-apks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install Host Rime Deployer & Build Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            librime-bin \
+            librime-data \
+            libboost-dev \
+            patchelf \
+            ninja-build
+
+      - name: Setup Android SDK & NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;${NDK_VERSION}" \
+            "cmake;${CMAKE_VERSION}"
+
+      - name: Cache Prebuilt librime for Android API 23
+        id: cache-librime
+        uses: actions/cache@v4
+        with:
+          path: |
+            tv-ime/src/main/jniLibs
+            tv-ime/src/main/cpp/include/rime_api.h
+          key: android-librime-${{ env.LIBRIME_TAG }}-ndk-${{ env.NDK_VERSION }}-api23-v2
+
+      - name: Build Monolithic librime.so (armeabi-v7a & arm64-v8a)
+        if: steps.cache-librime.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          NDK_ROOT="$ANDROID_HOME/ndk/${NDK_VERSION}"
+          TOOLCHAIN="$NDK_ROOT/build/cmake/android.toolchain.cmake"
+          STRIP_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+
+          git clone --branch "${LIBRIME_TAG}" --depth 1 --recurse-submodules \
+            https://github.com/rime/librime.git /tmp/librime-src
+
+          # 跳过跨平台编译无需生成的词典/文档/测试/CLI工具
+          sed -i '/add_subdirectory(data)/d; /add_subdirectory(doc)/d; /add_subdirectory(test)/d' \
+            /tmp/librime-src/deps/opencc/CMakeLists.txt
+          sed -i '/add_subdirectory(tools)/d; /add_subdirectory(benchmark)/d' \
+            /tmp/librime-src/deps/opencc/src/CMakeLists.txt || true
+
+          # 移除 SOVERSION 后缀，避免 Android 6.0 动态加载器寻找 librime.so.1 失败
+          sed -i '/SOVERSION/d; /VERSION/d' /tmp/librime-src/src/CMakeLists.txt
+
+          mkdir -p tv-ime/src/main/cpp/include
+          cp /tmp/librime-src/src/rime_api.h tv-ime/src/main/cpp/include/rime_api.h
+
+          for ABI in armeabi-v7a arm64-v8a; do
+            echo "=== Building librime + static deps for ${ABI} (API 23) ==="
+            PREFIX="/tmp/rime-sysroot/${ABI}"
+            BUILD_ROOT="/tmp/rime-build/${ABI}"
+            mkdir -p "${PREFIX}/include" "${PREFIX}/lib"
+
+            ln -sf /usr/include/boost "${PREFIX}/include/boost"
+
+            COMMON_ARGS=(
+              -G Ninja
+              -DCMAKE_TOOLCHAIN_FILE="${TOOLCHAIN}"
+              -DANDROID_ABI="${ABI}"
+              -DANDROID_PLATFORM=android-23
+              -DANDROID_STL=c++_shared
+              -DCMAKE_BUILD_TYPE=Release
+              -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+              -DCMAKE_INSTALL_PREFIX="${PREFIX}"
+              -DCMAKE_FIND_ROOT_PATH="${PREFIX}"
+              -DCMAKE_PREFIX_PATH="${PREFIX}"
+              -DBoost_INCLUDE_DIR="${PREFIX}/include"
+            )
+
+            # 1. glog (禁用 unwind/symbolize 确保 32 位 API 23 无 dl_iterate_phdr 符号缺失)
+            cmake -S /tmp/librime-src/deps/glog -B "${BUILD_ROOT}/glog" "${COMMON_ARGS[@]}" \
+              -DBUILD_SHARED_LIBS=OFF -DWITH_GFLAGS=OFF -DWITH_GTEST=OFF \
+              -DWITH_UNWIND=OFF -DWITH_SYMBOLIZE=OFF -DBUILD_TESTING=OFF
+            cmake --build "${BUILD_ROOT}/glog" --target install -j4
+
+            # 2. leveldb
+            cmake -S /tmp/librime-src/deps/leveldb -B "${BUILD_ROOT}/leveldb" "${COMMON_ARGS[@]}" \
+              -DBUILD_SHARED_LIBS=OFF -DLEVELDB_BUILD_TESTS=OFF \
+              -DLEVELDB_BUILD_BENCHMARKS=OFF -DLEVELDB_INSTALL=ON
+            cmake --build "${BUILD_ROOT}/leveldb" --target install -j4
+
+            # 3. marisa-trie
+            cmake -S /tmp/librime-src/deps/marisa-trie -B "${BUILD_ROOT}/marisa" "${COMMON_ARGS[@]}" \
+              -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF
+            cmake --build "${BUILD_ROOT}/marisa" --target install -j4
+
+            # 4. yaml-cpp
+            cmake -S /tmp/librime-src/deps/yaml-cpp -B "${BUILD_ROOT}/yaml-cpp" "${COMMON_ARGS[@]}" \
+              -DBUILD_SHARED_LIBS=OFF -DYAML_CPP_BUILD_TESTS=OFF -DYAML_CPP_BUILD_TOOLS=OFF \
+              -DYAML_CPP_BUILD_CONTRIB=OFF -DYAML_CPP_INSTALL=ON
+            cmake --build "${BUILD_ROOT}/yaml-cpp" --target install -j4
+
+            # 5. opencc
+            cmake -S /tmp/librime-src/deps/opencc -B "${BUILD_ROOT}/opencc" "${COMMON_ARGS[@]}" \
+              -DBUILD_SHARED_LIBS=OFF -DBUILD_DOCUMENTATION=OFF -DENABLE_GTEST=OFF \
+              -DBUILD_PYTHON=OFF -DUSE_SYSTEM_MARISA=ON
+            cmake --build "${BUILD_ROOT}/opencc" --target install -j4
+
+            # 6. librime (链接 ${PREFIX}/lib 下的全部静态 .a 归档合并为单文件 librime.so)
+            cmake -S /tmp/librime-src -B "${BUILD_ROOT}/librime" "${COMMON_ARGS[@]}" \
+              -DBUILD_SHARED_LIBS=ON \
+              -DBUILD_STATIC=OFF \
+              -DBUILD_TEST=OFF \
+              -DBUILD_SAMPLE=OFF \
+              -DBUILD_MERGED_PLUGINS=ON \
+              -DENABLE_EXTERNAL_PLUGINS=OFF \
+              -DCMAKE_SHARED_LINKER_FLAGS="-llog -Wl,-z,max-page-size=16384"
+            cmake --build "${BUILD_ROOT}/librime" --target rime -j4
+
+            OUT_DIR="tv-ime/src/main/jniLibs/${ABI}"
+            mkdir -p "${OUT_DIR}"
+            cp "${BUILD_ROOT}/librime/lib/librime.so" "${OUT_DIR}/librime.so"
+            patchelf --set-soname librime.so "${OUT_DIR}/librime.so"
+            "${STRIP_BIN}" --strip-unneeded "${OUT_DIR}/librime.so"
+          done
+
+      - name: Compile Frost 14-Key & 26-Key Rime Dictionaries
+        run: |
+          set -euo pipefail
+          RIME_WORK="/tmp/rime-frost-work"
+          git clone --depth 1 https://github.com/gaboolic/rime-frost.git "${RIME_WORK}"
+
+          cp rime-config/rime_frost_14key.schema.yaml "${RIME_WORK}/rime_frost_14key.schema.yaml"
+          cp rime-config/rime_frost.custom.yaml "${RIME_WORK}/rime_frost.custom.yaml"
+          cp rime-config/default.custom.yaml "${RIME_WORK}/default.custom.yaml"
+
+          rime_deployer --build "${RIME_WORK}" /usr/share/rime-data
+
+          test -s "${RIME_WORK}/build/rime_frost.table.bin"
+          test -s "${RIME_WORK}/build/rime_frost_14key.prism.bin"
+          test -s "${RIME_WORK}/build/rime_frost.prism.bin"
+
+          ASSET_RIME="tv-ime/src/main/assets/rime"
+          rm -rf "${ASSET_RIME}"
+          mkdir -p "${ASSET_RIME}/build"
+          cp "${RIME_WORK}"/build/*.bin "${ASSET_RIME}/build/"
+          cp "${RIME_WORK}"/build/*.yaml "${ASSET_RIME}/build/"
+          cp "${RIME_WORK}/build/default.yaml" "${ASSET_RIME}/default.yaml"
+
+      - name: Cache Fallback CI Keystore
+        if: env.HAS_SECRET_KEYSTORE != 'true'
+        env:
+          HAS_SECRET_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' && 'true' || 'false' }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.frost-ci-keystore
+          key: frost-tv-ci-keystore-v1
+
+      - name: Prepare Release Signing Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          mkdir -p ~/.frost-ci-keystore
+          KS_FILE="$HOME/.frost-ci-keystore/release.jks"
+
+          if [ -n "${KEYSTORE_BASE64}" ]; then
+            echo "${KEYSTORE_BASE64}" | base64 --decode > "${KS_FILE}"
+            echo "SIGNING_STORE_FILE=${KS_FILE}" >> "$GITHUB_ENV"
+            echo "SIGNING_STORE_PASSWORD=${KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY_ALIAS=${KEY_ALIAS}" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY_PASSWORD=${KEY_PASSWORD}" >> "$GITHUB_ENV"
+          else
+            if [ ! -f "${KS_FILE}" ]; then
+              keytool -genkeypair -v \
+                -keystore "${KS_FILE}" \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -alias frost_ci \
+                -storepass frost123456 -keypass frost123456 \
+                -dname "CN=FrostTV, OU=Dev, O=Frost, L=Local, S=Local, C=CN"
+            fi
+            echo "SIGNING_STORE_FILE=${KS_FILE}" >> "$GITHUB_ENV"
+            echo "SIGNING_STORE_PASSWORD=frost123456" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY_ALIAS=frost_ci" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY_PASSWORD=frost123456" >> "$GITHUB_ENV"
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Assemble Release APKs
+        run: |
+          gradle :tv-ime:assembleRelease :mobile-companion:assembleRelease --no-daemon --stacktrace
+          mkdir -p dist
+          cp tv-ime/build/outputs/apk/release/*.apk dist/frost-tv-ime-release.apk
+          cp mobile-companion/build/outputs/apk/release/*.apk dist/frost-mobile-companion-release.apk
+          ls -lh dist/
+
+      - name: Upload APK Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: frost-tv-ime-apks-${{ github.sha }}
+          path: dist/*.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.apk
+          generate_release_notes: true

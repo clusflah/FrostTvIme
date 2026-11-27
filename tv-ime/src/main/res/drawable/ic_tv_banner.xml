@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <size android:width="320dp" android:height="180dp" />
+            <gradient
+                android:type="linear"
+                android:angle="135"
+                android:startColor="#09131F"
+                android:centerColor="#0E293A"
+                android:endColor="#14505F" />
+        </shape>
+    </item>
+    <item android:drawable="@drawable/ic_tv_banner_fg" />
+</layer-list>

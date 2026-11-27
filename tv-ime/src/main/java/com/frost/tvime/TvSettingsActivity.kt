@@ -1,0 +1,361 @@
+package com.frost.tvime
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.common.BitMatrix
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+
+class TvSettingsActivity : Activity() {
+
+    private val refreshHandler = Handler(Looper.getMainLooper())
+    private lateinit var enableBadge: TextView
+    private lateinit var selectBadge: TextView
+    private lateinit var schemaBadge: TextView
+    private lateinit var lanStatusTv: TextView
+    private lateinit var lanUrlTv: TextView
+    private lateinit var adbHintTv: TextView
+    private lateinit var qrImageView: ImageView
+    private var lastQrUrl: String? = null
+
+    private val pollTask = object : Runnable {
+        override fun run() {
+            refreshUiState()
+            refreshHandler.postDelayed(this, 2000)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val dp = resources.displayMetrics.density
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#0B1017"))
+            setPadding((42 * dp).toInt(), (32 * dp).toInt(), (42 * dp).toInt(), (32 * dp).toInt())
+        }
+
+        val leftCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f).apply {
+                marginEnd = (28 * dp).toInt()
+            }
+        }
+
+        val titleTv = TextView(this).apply {
+            text = "白霜 TV 双模输入法"
+            textSize = 24f
+            setTextColor(Color.parseColor("#ECEFF1"))
+        }
+        val subTitleTv = TextView(this).apply {
+            text = "遥控器白霜 14/26 键本地盲打 · 手机伴侣自动弹窗 · 免装 App 扫码输入"
+            textSize = 13f
+            setTextColor(Color.parseColor("#78909C"))
+            setPadding(0, (6 * dp).toInt(), 0, (20 * dp).toInt())
+        }
+
+        leftCol.addView(titleTv)
+        leftCol.addView(subTitleTv)
+
+        val (enableCard, badge1) = createSettingCard(
+            title = "1. 在系统设置中勾选启用",
+            subtitle = "首次安装需在输入法列表中开启「白霜TV双模输入法」"
+        ) { openImeEnableSettings() }
+        enableBadge = badge1
+        leftCol.addView(enableCard)
+
+        val (selectCard, badge2) = createSettingCard(
+            title = "2. 切换为当前默认输入法",
+            subtitle = "弹出系统输入法选择器并设为默认"
+        ) {
+            if (!isImeEnabled()) {
+                Toast.makeText(this, "请先完成第 1 步启用输入法", Toast.LENGTH_SHORT).show()
+                openImeEnableSettings()
+            } else {
+                val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showInputMethodPicker()
+            }
+        }
+        selectBadge = badge2
+        leftCol.addView(selectCard)
+
+        val (schemaCard, badge3) = createSettingCard(
+            title = "3. 默认遥控器拼音布局",
+            subtitle = "按确认键在「白霜 14 键并键」与「白霜 26 键全拼」间切换"
+        ) {
+            val prefs = getSharedPreferences("frost_tv_prefs", MODE_PRIVATE)
+            val next = !prefs.getBoolean("prefer_14key", true)
+            prefs.edit().putBoolean("prefer_14key", next).apply()
+            TvImeService.activeInstance?.reloadPreferredSchema()
+            refreshUiState()
+        }
+        schemaBadge = badge3
+        leftCol.addView(schemaCard)
+
+        val testInput = EditText(this).apply {
+            hint = "4. 移至此处按确认键：现场测试遥控器打字与手机自动弹窗..."
+            setHintTextColor(Color.parseColor("#8090A4AE"))
+            setTextColor(Color.parseColor("#ECEFF1"))
+            textSize = 15f
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setPadding((18 * dp).toInt(), (14 * dp).toInt(), (18 * dp).toInt(), (14 * dp).toInt())
+            background = buildCardDrawable(focused = false)
+            onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
+                v.background = buildCardDrawable(hasFocus)
+                v.animate().scaleX(if (hasFocus) 1.02f else 1f)
+                    .scaleY(if (hasFocus) 1.02f else 1f).setDuration(120).start()
+            }
+        }
+        leftCol.addView(testInput)
+
+        adbHintTv = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.parseColor("#607D8B"))
+            setPadding((4 * dp).toInt(), (10 * dp).toInt(), 0, 0)
+            text = "若精简版电视固件隐藏了输入法菜单，可执行：adb shell ime enable $packageName/.TvImeService && adb shell ime set $packageName/.TvImeService"
+        }
+        leftCol.addView(adbHintTv)
+
+        val rightCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f)
+            setPadding((24 * dp).toInt(), (26 * dp).toInt(), (24 * dp).toInt(), (26 * dp).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 22 * dp
+                setColor(Color.parseColor("#141C27"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#24FFFFFF"))
+            }
+        }
+
+        qrImageView = ImageView(this).apply {
+            val size = (176 * dp).toInt()
+            layoutParams = LinearLayout.LayoutParams(size, size)
+        }
+
+        lanStatusTv = TextView(this).apply {
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#81D4FA"))
+            setPadding(0, (16 * dp).toInt(), 0, (6 * dp).toInt())
+        }
+
+        lanUrlTv = TextView(this).apply {
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#90A4AE"))
+        }
+
+        rightCol.addView(qrImageView)
+        rightCol.addView(lanStatusTv)
+        rightCol.addView(lanUrlTv)
+
+        root.addView(leftCol)
+        root.addView(rightCol)
+        setContentView(root)
+
+        enableCard.requestFocus()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshUiState()
+        refreshHandler.postDelayed(pollTask, 2000)
+    }
+
+    override fun onPause() {
+        refreshHandler.removeCallbacks(pollTask)
+        super.onPause()
+    }
+
+    private fun openImeEnableSettings() {
+        val ok = runCatching {
+            startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+        }.isSuccess
+        if (!ok) {
+            runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+            Toast.makeText(this, "当前电视系统隐藏了输入法设置页，请使用下方 ADB 命令一键激活", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun refreshUiState() {
+        val enabled = isImeEnabled()
+        val selected = isImeSelected()
+        val use14Key = getSharedPreferences("frost_tv_prefs", MODE_PRIVATE)
+            .getBoolean("prefer_14key", true)
+
+        updateBadge(enableBadge, if (enabled) "已启用" else "去开启", enabled)
+        updateBadge(selectBadge, if (selected) "当前默认" else "点击切换", selected)
+        updateBadge(schemaBadge, if (use14Key) "白霜 14 键" else "白霜 26 键", true)
+
+        val ip = TvLanServer.resolveLanIpv4()
+        val server = TvLanServer.activeInstance
+        val clients = server?.getConnectedClientCount() ?: 0
+
+        if (ip == null) {
+            lanStatusTv.text = "未检测到局域网连接"
+            lanUrlTv.text = "请将电视连接至家庭 Wi-Fi 或有线网络"
+            updateQrCode(null)
+        } else {
+            val webUrl = "http://$ip:${TvLanServer.HTTP_PORT}"
+            updateQrCode(webUrl)
+            lanStatusTv.text = when {
+                !selected -> "本机 IP：$ip（设为默认输入法后自动启动联动）"
+                clients > 0 -> "联动已就绪 · 已连接 $clients 台手机"
+                else -> "联动待命中 · 等待手机伴侣或扫码连接"
+            }
+            lanUrlTv.text = "免装 App 扫码地址：$webUrl\n伴侣自动发现端口：UDP ${TvLanServer.UDP_PORT} / WS ${TvLanServer.WS_PORT}"
+        }
+    }
+
+    private fun isImeEnabled(): Boolean {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        return imm.enabledInputMethodList.any { it.packageName == packageName }
+    }
+
+    private fun isImeSelected(): Boolean {
+        val def = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ?: ""
+        return def.startsWith("$packageName/")
+    }
+
+    private fun createSettingCard(
+        title: String,
+        subtitle: String,
+        onClick: () -> Unit
+    ): Pair<LinearLayout, TextView> {
+        val dp = resources.displayMetrics.density
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isFocusable = true
+            isClickable = true
+            setPadding((18 * dp).toInt(), (14 * dp).toInt(), (18 * dp).toInt(), (14 * dp).toInt())
+            background = buildCardDrawable(focused = false)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * dp).toInt() }
+
+            onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
+                v.background = buildCardDrawable(hasFocus)
+                v.animate().scaleX(if (hasFocus) 1.02f else 1f)
+                    .scaleY(if (hasFocus) 1.02f else 1f).setDuration(120).start()
+            }
+            setOnClickListener { onClick() }
+        }
+
+        val textWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        textWrap.addView(TextView(this).apply {
+            text = title
+            textSize = 16f
+            setTextColor(Color.parseColor("#ECEFF1"))
+        })
+        textWrap.addView(TextView(this).apply {
+            text = subtitle
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#90A4AE"))
+            setPadding(0, (3 * dp).toInt(), 0, 0)
+        })
+
+        val badge = TextView(this).apply {
+            textSize = 13f
+            setPadding((12 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
+        }
+
+        card.addView(textWrap)
+        card.addView(badge)
+        return card to badge
+    }
+
+    private fun updateBadge(badge: TextView, label: String, active: Boolean) {
+        val dp = resources.displayMetrics.density
+        badge.text = label
+        badge.setTextColor(Color.parseColor(if (active) "#80DEEA" else "#FFCC80"))
+        badge.background = GradientDrawable().apply {
+            cornerRadius = 12 * dp
+            setColor(Color.parseColor(if (active) "#2426C6DA" else "#29FFA726"))
+        }
+    }
+
+    private fun buildCardDrawable(focused: Boolean): GradientDrawable {
+        val dp = resources.displayMetrics.density
+        return GradientDrawable().apply {
+            cornerRadius = 16 * dp
+            setColor(Color.parseColor(if (focused) "#24354A" else "#151D28"))
+            setStroke(
+                (if (focused) 2f * dp else 1f * dp).toInt(),
+                Color.parseColor(if (focused) "#CC81D4FA" else "#1FFFFFFF")
+            )
+        }
+    }
+
+    private fun updateQrCode(url: String?) {
+        if (url == lastQrUrl && qrImageView.drawable != null) return
+        lastQrUrl = url
+        val matrix = if (url == null) null else runCatching {
+            val hints = mapOf(
+                EncodeHintType.CHARACTER_SET to "UTF-8",
+                EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L,
+                EncodeHintType.MARGIN to 0
+            )
+            QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 0, 0, hints)
+        }.getOrNull()
+        qrImageView.setImageDrawable(VectorQrDrawable(matrix))
+    }
+
+    private class VectorQrDrawable(private val matrix: BitMatrix?) : Drawable() {
+        private val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F5FFFFFF") }
+        private val darkPaint = Paint().apply { isAntiAlias = false; color = Color.parseColor("#10141A") }
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            val size = b.width().coerceAtMost(b.height()).toFloat()
+            canvas.drawRoundRect(0f, 0f, size, size, size * 0.09f, size * 0.09f, cardPaint)
+            val m = matrix ?: return
+            val total = m.width + 4
+            val cell = size / total
+            val start = cell * 2f
+            for (y in 0 until m.width) {
+                val py = start + y * cell
+                for (x in 0 until m.width) {
+                    if (m.get(x, y)) {
+                        val px = start + x * cell
+                        canvas.drawRect(px, py, px + cell + 0.4f, py + cell + 0.4f, darkPaint)
+                    }
+                }
+            }
+        }
+
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(colorFilter: ColorFilter?) {}
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+}

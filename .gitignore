@@ -1,0 +1,12 @@
+/.gradle/
+/build/
+/tv-ime/build/
+/mobile-companion/build/
+/dist/
+local.properties
+.idea/
+*.iml
+.cxx/
+*.keystore
+*.jks
+.DS_Store

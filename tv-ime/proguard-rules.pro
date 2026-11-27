@@ -1,0 +1,2 @@
+-keep class com.frost.tvime.RimeBridge { *; }
+-dontwarn org.slf4j.**
