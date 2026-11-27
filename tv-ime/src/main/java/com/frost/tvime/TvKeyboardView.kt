@@ -49,7 +49,7 @@ class TvKeyboardView(
         arrayOf("q", "w", "e", "r", "t", "y", "u", "i"),
         arrayOf("o", "p", "a", "s", "d", "f", "g", "h"),
         arrayOf("j", "k", "l", "z", "x", "c", "v", "b"),
-        arrayOf("n", "m", "中文", "123", ".", "空格", "退格", "确认")
+        arrayOf("n", "m", "中文", "123", "大写", "空格", "退格", "确认")
     )
 
     private val symbolRows = arrayOf(
@@ -62,6 +62,7 @@ class TvKeyboardView(
     private var inCandidateBar = false
     private var qrFocused = false
     private var qrZoomed = false
+    private var englishUppercase = false
     private var candIndex = 0
     private var keyRow = 0
     private var keyCol = 0
@@ -77,6 +78,7 @@ class TvKeyboardView(
     private val topLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#26FFFFFF"); strokeWidth = 2f }
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#14FFFFFF") }
     private val fnKeyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#22263238") }
+    private val activeFnKeyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#2E26C6DA") }
     private val focusFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#3D64B5F6") }
     private val focusStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#CC81D4FA")
@@ -192,7 +194,7 @@ class TvKeyboardView(
         val modeTag = when (currentMode) {
             LayoutMode.PINYIN_14 -> "[白霜 14 键]"
             LayoutMode.PINYIN_26 -> "[白霜 26 键]"
-            LayoutMode.ENGLISH_26 -> "[英文直输]"
+            LayoutMode.ENGLISH_26 -> if (englishUppercase) "[英文直输 · 大写]" else "[英文直输 · 小写]"
             LayoutMode.SYMBOL -> "[数字符号]"
         }
         val topInfo = when {
@@ -238,9 +240,11 @@ class TvKeyboardView(
                 val rawLabel = rows[r][c]
                 val isDualLetter = currentMode == LayoutMode.PINYIN_14 &&
                     rawLabel.length == 2 && rawLabel[0] in 'A'..'Z'
+                val isCapsKey = currentMode == LayoutMode.ENGLISH_26 && rawLabel == "大写"
 
                 val bg = when {
                     focused -> focusFillPaint
+                    isCapsKey && englishUppercase -> activeFnKeyPaint
                     r == 3 || (currentMode == LayoutMode.PINYIN_14 && c == 5) -> fnKeyPaint
                     else -> keyPaint
                 }
@@ -249,7 +253,13 @@ class TvKeyboardView(
                     canvas.drawRoundRect(left, top, right, bottom, 14f, 14f, focusStrokePaint)
                 }
 
-                val displayLabel = if (isDualLetter) "${rawLabel[0]}  ${rawLabel[1]}" else rawLabel
+                val displayLabel = when {
+                    isDualLetter -> "${rawLabel[0]}  ${rawLabel[1]}"
+                    isCapsKey -> if (englishUppercase) "小写" else "大写"
+                    currentMode == LayoutMode.ENGLISH_26 && englishUppercase &&
+                        rawLabel.length == 1 && rawLabel[0] in 'a'..'z' -> rawLabel.uppercase()
+                    else -> rawLabel
+                }
                 textPaint.textSize = if (isDualLetter || rawLabel.length == 1) h * 0.080f else h * 0.066f
                 val baseline = (top + bottom) / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
                 canvas.drawText(displayLabel, (left + right) / 2f, baseline, textPaint)
@@ -412,6 +422,10 @@ class TvKeyboardView(
                 switchMode(if (prefer14Key) LayoutMode.PINYIN_14 else LayoutMode.PINYIN_26)
             }
             "123" -> { onClear(); switchMode(LayoutMode.SYMBOL) }
+            "大写" -> {
+                englishUppercase = !englishUppercase
+                invalidate()
+            }
             "分词'" -> onCharKey('\'', true)
             "空格" -> onSpace()
             "清空" -> onClear()
@@ -419,10 +433,10 @@ class TvKeyboardView(
             "确认" -> onAction()
             else -> {
                 val isPinyin = currentMode == LayoutMode.PINYIN_14 || currentMode == LayoutMode.PINYIN_26
-                val ch = if (currentMode == LayoutMode.PINYIN_14 && label[0] in 'A'..'Z') {
-                    label[0].lowercaseChar()
-                } else {
-                    label[0]
+                val ch = when {
+                    currentMode == LayoutMode.PINYIN_14 && label[0] in 'A'..'Z' -> label[0].lowercaseChar()
+                    currentMode == LayoutMode.ENGLISH_26 && englishUppercase && label[0] in 'a'..'z' -> label[0].uppercaseChar()
+                    else -> label[0]
                 }
                 onCharKey(ch, isPinyin)
             }
