@@ -1,6 +1,7 @@
 package com.frost.tvime
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
@@ -9,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -20,6 +22,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.google.zxing.BarcodeFormat
@@ -34,11 +37,14 @@ class TvSettingsActivity : Activity() {
     private lateinit var enableBadge: TextView
     private lateinit var selectBadge: TextView
     private lateinit var schemaBadge: TextView
+    private lateinit var updateBadge: TextView
     private lateinit var lanStatusTv: TextView
     private lateinit var lanUrlTv: TextView
     private lateinit var adbHintTv: TextView
     private lateinit var qrImageView: ImageView
     private var lastQrUrl: String? = null
+    private var isCheckingUpdate = false
+    private var cachedRelease: AppUpdateManager.ReleaseInfo? = null
 
     private val pollTask = object : Runnable {
         override fun run() {
@@ -58,23 +64,29 @@ class TvSettingsActivity : Activity() {
             setPadding((42 * dp).toInt(), (32 * dp).toInt(), (42 * dp).toInt(), (32 * dp).toInt())
         }
 
-        val leftCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f).apply {
+        val leftScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.35f).apply {
                 marginEnd = (28 * dp).toInt()
             }
         }
 
+        val leftCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt(), (12 * dp).toInt())
+        }
+
+        val currentVersion = AppUpdateManager.getCurrentVersionName(this)
         val titleTv = TextView(this).apply {
-            text = "白霜 TV 双模输入法"
-            textSize = 24f
+            text = "白霜 TV 双模输入法  v$currentVersion"
+            textSize = 23f
             setTextColor(Color.parseColor("#ECEFF1"))
         }
         val subTitleTv = TextView(this).apply {
             text = "遥控器白霜 14/26 键本地盲打 · 手机伴侣自动弹窗 · 免装 App 扫码输入"
             textSize = 13f
             setTextColor(Color.parseColor("#78909C"))
-            setPadding(0, (6 * dp).toInt(), 0, (20 * dp).toInt())
+            setPadding(0, (6 * dp).toInt(), 0, (16 * dp).toInt())
         }
 
         leftCol.addView(titleTv)
@@ -123,6 +135,10 @@ class TvSettingsActivity : Activity() {
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setPadding((18 * dp).toInt(), (14 * dp).toInt(), (18 * dp).toInt(), (14 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * dp).toInt() }
             background = buildCardDrawable(focused = false)
             onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
                 v.background = buildCardDrawable(hasFocus)
@@ -132,13 +148,29 @@ class TvSettingsActivity : Activity() {
         }
         leftCol.addView(testInput)
 
+        val (updateCard, badge4) = createSettingCard(
+            title = "5. 检查应用更新",
+            subtitle = "当前版本 v$currentVersion · 从 GitHub Releases 自动检测并下载安装"
+        ) { triggerUpdateCheck(silent = false) }
+        updateBadge = badge4
+        updateBadge(updateBadge, "检查更新", true)
+        leftCol.addView(updateCard)
+
+        val (githubCard, badge5) = createSettingCard(
+            title = "6. GitHub 开源主页",
+            subtitle = AppUpdateManager.REPO_URL
+        ) { showGitHubRepoDialog() }
+        updateBadge(badge5, "扫码 / 打开", true)
+        leftCol.addView(githubCard)
+
         adbHintTv = TextView(this).apply {
             textSize = 12f
             setTextColor(Color.parseColor("#607D8B"))
-            setPadding((4 * dp).toInt(), (10 * dp).toInt(), 0, 0)
+            setPadding((4 * dp).toInt(), (4 * dp).toInt(), 0, 0)
             text = "若精简版电视固件隐藏了输入法菜单，可执行：adb shell ime enable $packageName/.TvImeService && adb shell ime set $packageName/.TvImeService"
         }
         leftCol.addView(adbHintTv)
+        leftScroll.addView(leftCol)
 
         val rightCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -174,17 +206,107 @@ class TvSettingsActivity : Activity() {
         rightCol.addView(lanStatusTv)
         rightCol.addView(lanUrlTv)
 
-        root.addView(leftCol)
+        root.addView(leftScroll)
         root.addView(rightCol)
         setContentView(root)
 
         enableCard.requestFocus()
+        triggerUpdateCheck(silent = true)
     }
 
     override fun onResume() {
         super.onResume()
         refreshUiState()
         refreshHandler.postDelayed(pollTask, 2000)
+        AppUpdateManager.resumePendingInstallIfPermitted(this)
+    }
+
+    private fun triggerUpdateCheck(silent: Boolean) {
+        if (!silent) {
+            cachedRelease?.let { release ->
+                AppUpdateManager.showUpdateDialog(this, release, AppUpdateManager.getCurrentVersionName(this))
+                return
+            }
+        }
+        if (isCheckingUpdate) {
+            if (!silent) Toast.makeText(this, "正在检查更新，请稍候...", Toast.LENGTH_SHORT).show()
+            return
+        }
+        isCheckingUpdate = true
+        if (!silent) {
+            updateBadge(updateBadge, "检查中...", true)
+        }
+        AppUpdateManager.checkForUpdate(this) { result ->
+            isCheckingUpdate = false
+            if (isFinishing || isDestroyed) return@checkForUpdate
+            when (result) {
+                is AppUpdateManager.CheckResult.UpdateAvailable -> {
+                    cachedRelease = result.release
+                    updateBadge(updateBadge, "发现 ${result.release.tagName}", false)
+                    if (!silent) {
+                        AppUpdateManager.showUpdateDialog(this, result.release, result.currentVersion)
+                    }
+                }
+                is AppUpdateManager.CheckResult.UpToDate -> {
+                    cachedRelease = null
+                    updateBadge(updateBadge, "已是最新", true)
+                    if (!silent) {
+                        Toast.makeText(this, "当前已是最新版本（v${result.currentVersion}）", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                is AppUpdateManager.CheckResult.Error -> {
+                    if (!silent) {
+                        updateBadge(updateBadge, "检查失败", false)
+                        Toast.makeText(this, "检查更新失败：${result.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showGitHubRepoDialog() {
+        val dp = resources.displayMetrics.density
+        val url = AppUpdateManager.REPO_URL
+        val matrix = runCatching {
+            val hints = mapOf(
+                EncodeHintType.CHARACTER_SET to "UTF-8",
+                EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L,
+                EncodeHintType.MARGIN to 0
+            )
+            QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 0, 0, hints)
+        }.getOrNull()
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding((22 * dp).toInt(), (20 * dp).toInt(), (22 * dp).toInt(), (10 * dp).toInt())
+        }
+        val qrSize = (180 * dp).toInt()
+        box.addView(ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(qrSize, qrSize)
+            setImageDrawable(VectorQrDrawable(matrix))
+        })
+        box.addView(TextView(this).apply {
+            text = "手机扫码访问项目主页与 Release 下载\n$url"
+            textSize = 13.5f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#CFD8DC"))
+            setPadding(0, (14 * dp).toInt(), 0, 0)
+        })
+
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("GitHub 开源主页")
+            .setView(box)
+            .setPositiveButton("电视浏览器打开") { _, _ ->
+                val ok = runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                }.isSuccess
+                if (!ok) {
+                    Toast.makeText(this, "当前电视未安装浏览器，请使用手机扫描二维码访问", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
     override fun onPause() {

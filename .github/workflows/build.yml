@@ -224,6 +224,16 @@ jobs:
 
       - name: Assemble Release APKs
         run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_VER="${GITHUB_REF#refs/tags/v}"
+            export APP_VERSION_NAME="${TAG_VER}"
+            IFS='.' read -r V_MAJ V_MIN V_PAT <<< "${TAG_VER%%-*}"
+            V_MAJ="${V_MAJ:-1}"
+            V_MIN="${V_MIN:-0}"
+            V_PAT="${V_PAT:-0}"
+            export APP_VERSION_CODE=$((10#$V_MAJ * 10000 + 10#$V_MIN * 100 + 10#$V_PAT))
+            echo "Building release tag versionName=${APP_VERSION_NAME}, versionCode=${APP_VERSION_CODE}"
+          fi
           gradle :tv-ime:assembleRelease :mobile-companion:assembleRelease --no-daemon --stacktrace
           mkdir -p dist
           cp tv-ime/build/outputs/apk/release/*.apk dist/frost-tv-ime-release.apk

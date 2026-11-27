@@ -25,6 +25,9 @@ import android.widget.Toast
 class CompanionMainActivity : Activity() {
 
     private lateinit var statusTv: TextView
+    private lateinit var updateBtn: Button
+    private var isCheckingUpdate = false
+    private var cachedRelease: AppUpdateManager.ReleaseInfo? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,8 +53,9 @@ class CompanionMainActivity : Activity() {
             setPadding((22 * dp).toInt(), (48 * dp).toInt(), (22 * dp).toInt(), (28 * dp).toInt())
         }
 
+        val currentVersion = AppUpdateManager.getCurrentVersionName(this)
         val titleTv = TextView(this).apply {
-            text = "白霜 TV 输入伴侣"
+            text = "白霜 TV 输入伴侣  v$currentVersion"
             textSize = 22f
             setTextColor(Color.parseColor("#ECEFF1"))
         }
@@ -126,13 +130,74 @@ class CompanionMainActivity : Activity() {
             NotificationInputHelper.showHeadsUpInput(this, "", "测试搜索片名...", EditorInfo.IME_ACTION_SEARCH)
         })
 
+        updateBtn = makeActionBtn("检查应用更新（当前 v$currentVersion）") {
+            triggerUpdateCheck(silent = false)
+        }
+        root.addView(updateBtn)
+
+        root.addView(makeActionBtn("GitHub 开源主页（clusflah/FrostTvIme）") {
+            val ok = runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdateManager.REPO_URL)))
+            }.isSuccess
+            if (!ok) {
+                Toast.makeText(this, "未找到可用浏览器：${AppUpdateManager.REPO_URL}", Toast.LENGTH_LONG).show()
+            }
+        })
+
         scroll.addView(root)
         setContentView(scroll)
+
+        triggerUpdateCheck(silent = true)
     }
 
     override fun onResume() {
         super.onResume()
         window.decorView.postDelayed({ refreshSummary() }, 200)
+        AppUpdateManager.resumePendingInstallIfPermitted(this)
+    }
+
+    private fun triggerUpdateCheck(silent: Boolean) {
+        val currentVersion = AppUpdateManager.getCurrentVersionName(this)
+        if (!silent) {
+            cachedRelease?.let { release ->
+                AppUpdateManager.showUpdateDialog(this, release, currentVersion)
+                return
+            }
+        }
+        if (isCheckingUpdate) {
+            if (!silent) Toast.makeText(this, "正在检查更新，请稍候...", Toast.LENGTH_SHORT).show()
+            return
+        }
+        isCheckingUpdate = true
+        if (!silent) {
+            updateBtn.text = "正在检查更新..."
+        }
+        AppUpdateManager.checkForUpdate(this) { result ->
+            isCheckingUpdate = false
+            if (isFinishing || isDestroyed) return@checkForUpdate
+            when (result) {
+                is AppUpdateManager.CheckResult.UpdateAvailable -> {
+                    cachedRelease = result.release
+                    updateBtn.text = "发现新版本 ${result.release.tagName}（点击立即更新）"
+                    if (!silent) {
+                        AppUpdateManager.showUpdateDialog(this, result.release, result.currentVersion)
+                    }
+                }
+                is AppUpdateManager.CheckResult.UpToDate -> {
+                    cachedRelease = null
+                    updateBtn.text = "检查应用更新（当前 v${result.currentVersion} 已是最新）"
+                    if (!silent) {
+                        Toast.makeText(this, "当前已是最新版本（v${result.currentVersion}）", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                is AppUpdateManager.CheckResult.Error -> {
+                    updateBtn.text = "检查应用更新（当前 v$currentVersion）"
+                    if (!silent) {
+                        Toast.makeText(this, "检查更新失败：${result.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
     }
 
     private fun refreshSummary() {
