@@ -132,13 +132,14 @@ jobs:
             # 5. opencc
             cmake -S /tmp/librime-src/deps/opencc -B "${BUILD_ROOT}/opencc" "${COMMON_ARGS[@]}" \
               -DBUILD_SHARED_LIBS=OFF -DBUILD_DOCUMENTATION=OFF -DENABLE_GTEST=OFF \
-              -DBUILD_PYTHON=OFF -DUSE_SYSTEM_MARISA=ON
+              -DBUILD_PYTHON=OFF -DUSE_SYSTEM_MARISA=ON \
+              -DCMAKE_CXX_FLAGS="-I${PREFIX}/include"
             cmake --build "${BUILD_ROOT}/opencc" --target install -j4
 
             # 6. librime (链接 ${PREFIX}/lib 下的全部静态 .a 归档合并为单文件 librime.so)
             cmake -S /tmp/librime-src -B "${BUILD_ROOT}/librime" "${COMMON_ARGS[@]}" \
               -DBUILD_SHARED_LIBS=ON \
-              -DBUILD_STATIC=OFF \
+              -DBUILD_STATIC=ON \
               -DBUILD_TEST=OFF \
               -DBUILD_SAMPLE=OFF \
               -DBUILD_MERGED_PLUGINS=ON \
