@@ -26,6 +26,7 @@ class CompanionMainActivity : Activity() {
 
     private lateinit var statusTv: TextView
     private lateinit var updateBtn: Button
+    private lateinit var mirrorBtn: Button
     private var isCheckingUpdate = false
     private var cachedRelease: AppUpdateManager.ReleaseInfo? = null
 
@@ -135,13 +136,20 @@ class CompanionMainActivity : Activity() {
         }
         root.addView(updateBtn)
 
-        root.addView(makeActionBtn("GitHub 开源主页（clusflah/FrostTvIme）") {
-            val ok = runCatching {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdateManager.REPO_URL)))
-            }.isSuccess
-            if (!ok) {
-                Toast.makeText(this, "未找到可用浏览器：${AppUpdateManager.REPO_URL}", Toast.LENGTH_LONG).show()
+        mirrorBtn = makeActionBtn("更新加速镜像：${AppUpdateManager.getMirrorDisplayName(this)}") {
+            AppUpdateManager.showMirrorConfigDialog(this) {
+                cachedRelease = null
+                mirrorBtn.text = "更新加速镜像：${AppUpdateManager.getMirrorDisplayName(this)}"
             }
+        }
+        root.addView(mirrorBtn)
+
+        root.addView(makeActionBtn("打开 GitHub Releases 下载页") {
+            AppUpdateManager.openUrlInBrowser(this, AppUpdateManager.RELEASES_URL)
+        })
+
+        root.addView(makeActionBtn("GitHub 开源主页（clusflah/FrostTvIme）") {
+            AppUpdateManager.openUrlInBrowser(this, AppUpdateManager.REPO_URL)
         })
 
         scroll.addView(root)
@@ -193,7 +201,11 @@ class CompanionMainActivity : Activity() {
                 is AppUpdateManager.CheckResult.Error -> {
                     updateBtn.text = "检查应用更新（当前 v$currentVersion）"
                     if (!silent) {
-                        Toast.makeText(this, "检查更新失败：${result.message}", Toast.LENGTH_LONG).show()
+                        AppUpdateManager.showCheckErrorDialog(this, result.message) {
+                            cachedRelease = null
+                            mirrorBtn.text = "更新加速镜像：${AppUpdateManager.getMirrorDisplayName(this)}"
+                            triggerUpdateCheck(silent = false)
+                        }
                     }
                 }
             }

@@ -38,6 +38,7 @@ class TvSettingsActivity : Activity() {
     private lateinit var selectBadge: TextView
     private lateinit var schemaBadge: TextView
     private lateinit var updateBadge: TextView
+    private lateinit var mirrorBadge: TextView
     private lateinit var lanStatusTv: TextView
     private lateinit var lanUrlTv: TextView
     private lateinit var adbHintTv: TextView
@@ -150,16 +151,28 @@ class TvSettingsActivity : Activity() {
 
         val (updateCard, badge4) = createSettingCard(
             title = "5. 检查应用更新",
-            subtitle = "当前版本 v$currentVersion · 从 GitHub Releases 自动检测并下载安装"
+            subtitle = "当前版本 v$currentVersion · 支持国内加速镜像自动切换与一键安装"
         ) { triggerUpdateCheck(silent = false) }
         updateBadge = badge4
         updateBadge(updateBadge, "检查更新", true)
         leftCol.addView(updateCard)
 
+        val (mirrorCard, badgeMirror) = createSettingCard(
+            title = "6. 更新加速镜像设置",
+            subtitle = "国内直连 GitHub 超时时，可切换内置镜像或自定义代理前缀"
+        ) {
+            AppUpdateManager.showMirrorConfigDialog(this) {
+                cachedRelease = null
+                refreshUiState()
+            }
+        }
+        mirrorBadge = badgeMirror
+        leftCol.addView(mirrorCard)
+
         val (githubCard, badge5) = createSettingCard(
-            title = "6. GitHub 开源主页",
-            subtitle = AppUpdateManager.REPO_URL
-        ) { showGitHubRepoDialog() }
+            title = "7. GitHub 主页与 Releases 下载",
+            subtitle = AppUpdateManager.RELEASES_URL
+        ) { showGitHubQrDialog("GitHub 开源主页与 Releases", AppUpdateManager.RELEASES_URL) }
         updateBadge(badge5, "扫码 / 打开", true)
         leftCol.addView(githubCard)
 
@@ -244,7 +257,9 @@ class TvSettingsActivity : Activity() {
                     cachedRelease = result.release
                     updateBadge(updateBadge, "发现 ${result.release.tagName}", false)
                     if (!silent) {
-                        AppUpdateManager.showUpdateDialog(this, result.release, result.currentVersion)
+                        AppUpdateManager.showUpdateDialog(this, result.release, result.currentVersion) { url ->
+                            showGitHubQrDialog("GitHub Release ${result.release.tagName}", url)
+                        }
                     }
                 }
                 is AppUpdateManager.CheckResult.UpToDate -> {
@@ -257,23 +272,33 @@ class TvSettingsActivity : Activity() {
                 is AppUpdateManager.CheckResult.Error -> {
                     if (!silent) {
                         updateBadge(updateBadge, "检查失败", false)
-                        Toast.makeText(this, "检查更新失败：${result.message}", Toast.LENGTH_LONG).show()
+                        AppUpdateManager.showCheckErrorDialog(
+                            activity = this,
+                            errorMessage = result.message,
+                            onRetryAfterMirrorChange = {
+                                cachedRelease = null
+                                refreshUiState()
+                                triggerUpdateCheck(silent = false)
+                            },
+                            onOpenReleases = { url ->
+                                showGitHubQrDialog("GitHub Releases 下载页", url)
+                            }
+                        )
                     }
                 }
             }
         }
     }
 
-    private fun showGitHubRepoDialog() {
+    private fun showGitHubQrDialog(title: String, targetUrl: String) {
         val dp = resources.displayMetrics.density
-        val url = AppUpdateManager.REPO_URL
         val matrix = runCatching {
             val hints = mapOf(
                 EncodeHintType.CHARACTER_SET to "UTF-8",
                 EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L,
                 EncodeHintType.MARGIN to 0
             )
-            QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 0, 0, hints)
+            QRCodeWriter().encode(targetUrl, BarcodeFormat.QR_CODE, 0, 0, hints)
         }.getOrNull()
 
         val box = LinearLayout(this).apply {
@@ -287,7 +312,7 @@ class TvSettingsActivity : Activity() {
             setImageDrawable(VectorQrDrawable(matrix))
         })
         box.addView(TextView(this).apply {
-            text = "手机扫码访问项目主页与 Release 下载\n$url"
+            text = "手机扫码打开或直接在电视浏览器访问：\n$targetUrl"
             textSize = 13.5f
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#CFD8DC"))
@@ -295,15 +320,13 @@ class TvSettingsActivity : Activity() {
         })
 
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("GitHub 开源主页")
+            .setTitle(title)
             .setView(box)
-            .setPositiveButton("电视浏览器打开") { _, _ ->
-                val ok = runCatching {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                }.isSuccess
-                if (!ok) {
-                    Toast.makeText(this, "当前电视未安装浏览器，请使用手机扫描二维码访问", Toast.LENGTH_LONG).show()
-                }
+            .setPositiveButton("打开 Releases 页") { _, _ ->
+                AppUpdateManager.openUrlInBrowser(this, targetUrl)
+            }
+            .setNeutralButton("打开项目主页") { _, _ ->
+                AppUpdateManager.openUrlInBrowser(this, AppUpdateManager.REPO_URL)
             }
             .setNegativeButton("关闭", null)
             .show()
@@ -333,6 +356,7 @@ class TvSettingsActivity : Activity() {
         updateBadge(enableBadge, if (enabled) "已启用" else "去开启", enabled)
         updateBadge(selectBadge, if (selected) "当前默认" else "点击切换", selected)
         updateBadge(schemaBadge, if (use14Key) "白霜 14 键" else "白霜 26 键", true)
+        updateBadge(mirrorBadge, AppUpdateManager.getMirrorDisplayName(this), true)
 
         val ip = TvLanServer.resolveLanIpv4()
         val server = TvLanServer.activeInstance
