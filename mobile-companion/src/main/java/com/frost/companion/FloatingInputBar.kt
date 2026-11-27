@@ -53,7 +53,7 @@ class FloatingInputBar(
                 return super.onTouchEvent(event)
             }
         }.apply {
-            orientation = HORIZONTAL
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding((16 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
             background = GradientDrawable().apply {
