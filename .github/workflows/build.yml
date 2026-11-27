@@ -63,6 +63,8 @@ jobs:
         if: steps.cache-librime.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
+          export PATH="$ANDROID_HOME/cmake/${CMAKE_VERSION}/bin:$PATH"
+          cmake --version
           NDK_ROOT="$ANDROID_HOME/ndk/${NDK_VERSION}"
           TOOLCHAIN="$NDK_ROOT/build/cmake/android.toolchain.cmake"
           STRIP_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
