@@ -11,8 +11,8 @@ android {
         applicationId = "com.frost.companion"
         minSdk = 26
         targetSdk = 34
-        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 10100
-        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.1.0"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 10200
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.2.0"
     }
 
     signingConfigs {

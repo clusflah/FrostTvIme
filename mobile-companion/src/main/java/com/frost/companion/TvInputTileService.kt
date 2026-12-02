@@ -27,14 +27,14 @@ class TvInputTileService : TileService() {
     override fun onClick() {
         super.onClick()
         if (isLocked) {
-            unlockAndRun { collapseAndOpenInputBar() }
+            unlockAndRun { collapseAndOpenRemotePanel() }
         } else {
-            collapseAndOpenInputBar()
+            collapseAndOpenRemotePanel()
         }
     }
 
-    private fun collapseAndOpenInputBar() {
-        val intent = Intent(this, QuickTileInputActivity::class.java).apply {
+    private fun collapseAndOpenRemotePanel() {
+        val intent = Intent(this, RemoteControlActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -56,10 +56,10 @@ class TvInputTileService : TileService() {
         val connected = TvCompanionService.instance?.isTvConnected == true
 
         tile.icon = Icon.createWithResource(this, R.drawable.ic_qs_tv_input)
-        tile.label = "TV 遥控输入"
+        tile.label = "TV 滑动遥控"
         tile.state = if (connected) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = if (connected) "已连接 · 点击输入" else "点击唤醒推送"
+            tile.subtitle = if (connected) "已连接 · 触控与打字" else "点击唤醒重连"
         }
         tile.updateTile()
     }

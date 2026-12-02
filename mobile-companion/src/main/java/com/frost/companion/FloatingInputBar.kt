@@ -22,7 +22,8 @@ import android.widget.Toast
 class FloatingInputBar(
     private val context: Context,
     private val onPreview: (String) -> Unit,
-    private val onSubmit: (String, Boolean) -> Unit
+    private val onSubmit: (String, Boolean) -> Unit,
+    private val onOpenBigRemote: (() -> Unit)? = null
 ) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -55,7 +56,7 @@ class FloatingInputBar(
         }.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding((16 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
+            setPadding((14 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 22 * dp
@@ -89,11 +90,30 @@ class FloatingInputBar(
             }
         }
 
+        val remoteBtn = TextView(context).apply {
+            text = "遥控"
+            setTextColor(Color.parseColor("#CFD8DC"))
+            textSize = 13.5f
+            setPadding((10 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 14 * dp
+                setColor(Color.parseColor("#1FFFFFFF"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = (6 * dp).toInt() }
+            setOnClickListener {
+                dismiss()
+                onOpenBigRemote?.invoke()
+            }
+        }
+
         val pasteBtn = TextView(context).apply {
             text = "剪贴板"
             setTextColor(Color.parseColor("#FFE0F2F1"))
-            textSize = 14f
-            setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
+            textSize = 13.5f
+            setPadding((10 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt())
             background = GradientDrawable().apply {
                 cornerRadius = 14 * dp
                 setColor(Color.parseColor("#24FFFFFF"))
@@ -101,7 +121,7 @@ class FloatingInputBar(
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = (8 * dp).toInt() }
+            ).apply { marginEnd = (6 * dp).toInt() }
 
             setOnClickListener {
                 val payload = ClipboardHelper.readForQuickSend(context)
@@ -135,8 +155,8 @@ class FloatingInputBar(
         val sendBtn = TextView(context).apply {
             text = if (action == EditorInfo.IME_ACTION_SEARCH) "搜索" else "上屏"
             setTextColor(Color.parseColor("#FF81D4FA"))
-            textSize = 15f
-            setPadding((14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt(), (8 * dp).toInt())
+            textSize = 14.5f
+            setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
             background = GradientDrawable().apply {
                 cornerRadius = 14 * dp
                 setColor(Color.parseColor("#2681D4FA"))
@@ -148,6 +168,9 @@ class FloatingInputBar(
         }
 
         container.addView(input)
+        if (onOpenBigRemote != null) {
+            container.addView(remoteBtn)
+        }
         container.addView(pasteBtn)
         container.addView(sendBtn)
 

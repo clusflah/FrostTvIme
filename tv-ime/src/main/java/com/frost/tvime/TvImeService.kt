@@ -1,6 +1,7 @@
 package com.frost.tvime
 
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -11,6 +12,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InputMethodManager
 import java.util.Locale
 
 class TvImeService : InputMethodService() {
@@ -35,68 +37,91 @@ class TvImeService : InputMethodService() {
         activeInstance = this
         RimeBridge.initIfNeeded(this)
         EnglishPredictor.initAsync(this)
-
-        lanServer = TvLanServer(
-            onPreview = { text ->
-                keyboardView?.closeQrZoomIfOpen()
-                if (!isFakeCustomSearchBox()) {
-                    currentInputConnection?.setComposingText(text, 1)
-                }
-            },
-            onCommit = { text, doAction ->
-                keyboardView?.closeQrZoomIfOpen()
-                RimeBridge.clear()
-                clearEnglishPrediction(updateUi = false)
-                syncRimeView(RimeState("", "", emptyList()))
-
-                if (!isFakeCustomSearchBox()) {
-                    val ic = currentInputConnection ?: return@TvLanServer
-                    if (text.isNotEmpty()) {
-                        ic.commitText(text, 1)
-                    } else {
-                        ic.finishComposingText()
-                    }
-                    if (doAction) {
-                        sendDefaultEditorAction(true)
-                        requestHideSelf(0)
-                    }
-                } else {
-                    currentInputConnection?.finishComposingText()
-                    injectFakeSearchText(text)
-                }
-            },
-            onBackspace = {
-                clearEnglishPrediction(updateUi = isEnglishMode())
-                if (!isFakeCustomSearchBox()) {
-                    currentInputConnection?.finishComposingText()
-                    currentInputConnection?.deleteSurroundingText(1, 0)
-                } else {
-                    injectTvKeyEvent(KeyEvent.KEYCODE_DEL)
-                }
-            },
-            onRemoteKey = { keyCode ->
-                keyboardView?.closeQrZoomIfOpen()
-                if (isInputViewShown) {
-                    RimeBridge.clear()
-                    syncRimeView(RimeState("", "", emptyList()))
-                    requestHideSelf(0)
-                }
-                val allowed = keyCode == KeyEvent.KEYCODE_DPAD_UP ||
-                    keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
-                    keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
-                    keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
-                    keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
-                    keyCode == KeyEvent.KEYCODE_ENTER ||
-                    keyCode == KeyEvent.KEYCODE_BACK
-                if (allowed) {
-                    currentInputConnection?.finishComposingText()
-                    injectTvKeyEvent(keyCode)
-                }
-            }
-        ).also { it.start() }
+        lanServer = TvLanServer.acquireHost(applicationContext, "ime")
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
+
+    fun closeQrZoomIfOpen(): Boolean = keyboardView?.closeQrZoomIfOpen() == true
+
+    fun hideKeyboardFromRemote() {
+        keyboardView?.closeQrZoomIfOpen()
+        RimeBridge.clear()
+        clearEnglishPrediction(updateUi = false)
+        syncRimeView(RimeState("", "", emptyList()))
+        requestHideSelf(0)
+    }
+
+    fun toggleKeyboardVisibility() {
+        if (isInputViewShown) {
+            hideKeyboardFromRemote()
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            requestShowSelf(InputMethodManager.SHOW_FORCED)
+        } else {
+            @Suppress("DEPRECATION")
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+            @Suppress("DEPRECATION")
+            imm?.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
+        }
+    }
+
+    fun handleLanPreview(text: String) {
+        keyboardView?.closeQrZoomIfOpen()
+        if (!isFakeCustomSearchBox()) {
+            currentInputConnection?.setComposingText(text, 1)
+        }
+    }
+
+    fun handleLanCommit(text: String, doAction: Boolean): Boolean {
+        keyboardView?.closeQrZoomIfOpen()
+        RimeBridge.clear()
+        clearEnglishPrediction(updateUi = false)
+        syncRimeView(RimeState("", "", emptyList()))
+
+        val ic = currentInputConnection ?: return false
+        if (!isFakeCustomSearchBox()) {
+            if (text.isNotEmpty()) {
+                ic.commitText(text, 1)
+            } else {
+                ic.finishComposingText()
+            }
+            if (doAction) {
+                sendDefaultEditorAction(true)
+                requestHideSelf(0)
+            }
+        } else {
+            ic.finishComposingText()
+            injectFakeSearchText(text)
+            if (doAction) {
+                injectTvKeyEvent(KeyEvent.KEYCODE_ENTER)
+            }
+        }
+        return true
+    }
+
+    fun handleLanBackspace(): Boolean {
+        clearEnglishPrediction(updateUi = isEnglishMode())
+        val ic = currentInputConnection ?: return false
+        if (!isFakeCustomSearchBox()) {
+            ic.finishComposingText()
+            ic.deleteSurroundingText(1, 0)
+        } else {
+            injectTvKeyEvent(KeyEvent.KEYCODE_DEL)
+        }
+        return true
+    }
+
+    fun handleLanRemoteKey(keyCode: Int): Boolean {
+        keyboardView?.closeQrZoomIfOpen()
+        if (isInputViewShown) {
+            RimeBridge.clear()
+            clearEnglishPrediction(updateUi = false)
+            syncRimeView(RimeState("", "", emptyList()))
+            requestHideSelf(0)
+        }
+        currentInputConnection?.finishComposingText()
+        return injectTvKeyEvent(keyCode)
+    }
 
     fun reloadPreferredSchema() {
         val use14Key = getSharedPreferences("frost_tv_prefs", MODE_PRIVATE)
@@ -258,6 +283,7 @@ class TvImeService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        lanServer = TvLanServer.ensureRunning(applicationContext)
         keyboardView?.setQrUrl(lanServer.getWebInputUrl())
         if (info == null || (info.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_NULL) return
 
@@ -272,7 +298,7 @@ class TvImeService : InputMethodService() {
             val hint = info.hintText?.toString() ?: "在电视上输入..."
             val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
             lanServer.broadcastShow(existing, hint, action)
-        }.also { handler.postDelayed(it, 300) }
+        }.also { handler.postDelayed(it, 260) }
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -333,10 +359,10 @@ class TvImeService : InputMethodService() {
         return (info.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_NULL
     }
 
-    private fun injectTvKeyEvent(keyCode: Int) {
-        val ic = currentInputConnection ?: return
+    private fun injectTvKeyEvent(keyCode: Int): Boolean {
+        val ic = currentInputConnection ?: return false
         val now = SystemClock.uptimeMillis()
-        val source = if (keyCode == KeyEvent.KEYCODE_BACK) {
+        val source = if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_MENU) {
             InputDevice.SOURCE_KEYBOARD
         } else {
             InputDevice.SOURCE_DPAD or InputDevice.SOURCE_KEYBOARD
@@ -349,8 +375,9 @@ class TvImeService : InputMethodService() {
             now, now + 15, KeyEvent.ACTION_UP, keyCode, 0, 0,
             KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, source
         )
-        ic.sendKeyEvent(down)
-        ic.sendKeyEvent(up)
+        val dOk = ic.sendKeyEvent(down)
+        val uOk = ic.sendKeyEvent(up)
+        return dOk || uOk
     }
 
     private fun injectFakeSearchText(text: String) {
@@ -373,7 +400,7 @@ class TvImeService : InputMethodService() {
 
     override fun onDestroy() {
         if (activeInstance === this) activeInstance = null
-        lanServer.stop()
+        TvLanServer.releaseHost("ime")
         super.onDestroy()
     }
 }

@@ -104,6 +104,17 @@ object NotificationInputHelper {
             clipPi
         ).build()
 
+        val openBigRemoteIntent = Intent(context, RemoteControlActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(RemoteControlActivity.EXTRA_AUTO_FOCUS_INPUT, true)
+        }
+        val openBigRemotePi = PendingIntent.getActivity(
+            context,
+            204,
+            openBigRemoteIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val subtitle = if (existingText.isNotEmpty()) {
             "电视当前已有：$existingText"
         } else {
@@ -112,8 +123,9 @@ object NotificationInputHelper {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_PROMPT_ID)
             .setSmallIcon(android.R.drawable.ic_menu_edit)
-            .setContentTitle("电视等待输入")
+            .setContentTitle("电视等待输入（点此打开大屏遥控器）")
             .setContentText(subtitle)
+            .setContentIntent(openBigRemotePi)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
