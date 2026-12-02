@@ -559,6 +559,7 @@ class RemoteControlActivity : Activity() {
         }
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun buildCustomActionBtn(
         label: String,
         heightDp: Int,
@@ -585,7 +586,6 @@ class RemoteControlActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, (heightDp * dp).toInt(), weight).apply {
                 marginEnd = (marginEndDp * dp).toInt()
             }
-            @SuppressLint("ClickableViewAccessibility")
             setOnTouchListener { v, ev ->
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> v.background = pressedBg
