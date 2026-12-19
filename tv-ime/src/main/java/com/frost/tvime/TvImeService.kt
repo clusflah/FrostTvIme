@@ -293,8 +293,18 @@ class TvImeService : InputMethodService() {
 
         showRunnable?.let { handler.removeCallbacks(it) }
         showRunnable = Runnable {
-            val existing = currentInputConnection
-                ?.getExtractedText(ExtractedTextRequest(), 0)?.text?.toString() ?: ""
+            val inputClass = info.inputType and InputType.TYPE_MASK_CLASS
+            val inputVariation = info.inputType and InputType.TYPE_MASK_VARIATION
+            val isPasswordField = (inputClass == InputType.TYPE_CLASS_TEXT && (
+                inputVariation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                inputVariation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                inputVariation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            )) || (inputClass == InputType.TYPE_CLASS_NUMBER && inputVariation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+            val existing = if (isPasswordField) {
+                ""
+            } else {
+                currentInputConnection?.getExtractedText(ExtractedTextRequest(), 0)?.text?.toString() ?: ""
+            }
             val hint = info.hintText?.toString() ?: "在电视上输入..."
             val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
             lanServer.broadcastShow(existing, hint, action)

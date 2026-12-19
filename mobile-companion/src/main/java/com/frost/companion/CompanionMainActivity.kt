@@ -285,27 +285,40 @@ class CompanionMainActivity : Activity() {
             setHintTextColor(Color.parseColor("#8090A4AE"))
             setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
         }
-        val wrap = FrameLayout(this).apply {
+        val tokenEdit = EditText(this).apply {
+            hint = "电视安全配对码（见电视端设置页，如 A7K9M2X4）"
+            setText(HomeWifiMonitor.getPairingToken(this@CompanionMainActivity))
+            setSelection(text.length)
+            isSingleLine = true
+            setTextColor(Color.parseColor("#ECEFF1"))
+            setHintTextColor(Color.parseColor("#8090A4AE"))
+            setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setPadding((18 * dp).toInt(), (8 * dp).toInt(), (18 * dp).toInt(), 0)
             addView(edit)
+            addView(tokenEdit)
         }
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("重连电视或绑定固定 IP")
-            .setMessage("路由器重分配 IP 后，点「全网段秒扫重连」可在 1 秒内自动找回新 IP；若家里开启了旁路由/子网隔离，也可手动输入电视 IP：")
+            .setTitle("电视安全配对与固定 IP")
+            .setMessage("请在下方填写电视端设置页显示的 8 位「安全配对码」（仅需配置一次）；如需指定固定 IP 也可一并填写：")
             .setView(wrap)
-            .setPositiveButton("保存并直连 IP") { _, _ ->
+            .setPositiveButton("保存并连接") { _, _ ->
+                HomeWifiMonitor.setPairingToken(this, tokenEdit.text?.toString())
                 val ip = edit.text?.toString()?.trim().orEmpty()
                 if (ip.isEmpty()) {
                     HomeWifiMonitor.setManualTvIp(this, null)
                     TvCompanionService.instance?.ensureQuickConnect(forceScan = true)
-                    Toast.makeText(this, "已清除固定 IP，正在自动扫描...", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "已保存配对码，正在自动扫描电视...", Toast.LENGTH_SHORT).show()
                 } else {
                     TvCompanionService.instance?.connectToSpecificIp(ip)
-                    Toast.makeText(this, "正在直连 $ip...", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "已保存配对码，正在直连 $ip...", Toast.LENGTH_SHORT).show()
                 }
                 refreshSummary()
             }
             .setNeutralButton("全网段秒扫重连") { _, _ ->
+                HomeWifiMonitor.setPairingToken(this, tokenEdit.text?.toString())
                 HomeWifiMonitor.setManualTvIp(this, null)
                 TvCompanionService.instance?.ensureQuickConnect(forceScan = true)
                 Toast.makeText(this, "正在并发扫描局域网寻找电视...", Toast.LENGTH_SHORT).show()

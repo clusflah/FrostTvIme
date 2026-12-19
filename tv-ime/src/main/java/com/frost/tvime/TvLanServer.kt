@@ -148,6 +148,20 @@ class TvLanServer private constructor(private val appContext: Context) {
             return targets.toList()
         }
 
+        private const val PREFS_NAME = "frost_tv_prefs"
+        private const val KEY_PAIR_TOKEN = "lan_pair_token"
+        private const val TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+        fun getOrCreatePairingToken(context: Context): String {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val existing = prefs.getString(KEY_PAIR_TOKEN, null)?.trim()?.uppercase()
+            if (!existing.isNullOrEmpty() && existing.length >= 6) return existing
+            val rng = java.security.SecureRandom()
+            val generated = CharArray(8) { TOKEN_ALPHABET[rng.nextInt(TOKEN_ALPHABET.length)] }.concatToString()
+            prefs.edit().putString(KEY_PAIR_TOKEN, generated).apply()
+            return generated
+        }
+
         private fun isVirtualOrTunnelInterface(name: String): Boolean {
             return name.startsWith("tun") || name.startsWith("tap") || name.startsWith("ppp") ||
                 name.startsWith("utun") || name.startsWith("dummy") || name.startsWith("p2p") ||
@@ -156,6 +170,8 @@ class TvLanServer private constructor(private val appContext: Context) {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val authenticatedConns = Collections.newSetFromMap(ConcurrentHashMap<WebSocket, Boolean>())
+    val pairingToken: String = getOrCreatePairingToken(appContext)
     @Volatile private var wsServer: WebSocketServer? = null
     @Volatile private var wsHealthy = false
     @Volatile private var httpSocket: ServerSocket? = null
@@ -256,7 +272,7 @@ class TvLanServer private constructor(private val appContext: Context) {
         }
     }
 
-    fun getConnectedClientCount(): Int = runCatching { wsServer?.connections?.size ?: 0 }.getOrDefault(0)
+    fun getConnectedClientCount(): Int = authenticatedConns.size
 
     @Synchronized
     private fun restartWebSocketServer() {
@@ -281,6 +297,11 @@ class TvLanServer private constructor(private val appContext: Context) {
                 }
 
                 override fun onOpen(conn: WebSocket, handshake: ClientHandshake) {
+                    if (!isWsHandshakeAuthorized(handshake)) {
+                        runCatching { conn.close(4003, "Unauthorized") }
+                        return
+                    }
+                    authenticatedConns.add(conn)
                     runCatching { conn.send(buildStatusPacket("HELLO")) }
                     val currentShow = lastShowPayload
                     if (currentShow != null && TvImeService.activeInstance?.isInputViewShown == true) {
@@ -288,16 +309,24 @@ class TvLanServer private constructor(private val appContext: Context) {
                     }
                 }
 
-                override fun onClose(conn: WebSocket, code: Int, reason: String, remote: Boolean) {}
+                override fun onClose(conn: WebSocket, code: Int, reason: String, remote: Boolean) {
+                    authenticatedConns.remove(conn)
+                }
 
                 override fun onError(conn: WebSocket?, ex: Exception) {
-                    if (conn == null) {
+                    if (conn != null) {
+                        authenticatedConns.remove(conn)
+                    } else {
                         wsHealthy = false
                         mainHandler.postDelayed({ verifyAndHealAsync(triggerRapidBeacon = true) }, 1800)
                     }
                 }
 
                 override fun onMessage(conn: WebSocket, message: String) {
+                    if (!authenticatedConns.contains(conn)) {
+                        runCatching { conn.close(4003, "Unauthorized") }
+                        return
+                    }
                     val json = runCatching { JSONObject(message) }.getOrNull() ?: return
                     when (json.optString("type")) {
                         "PING" -> {
@@ -514,11 +543,18 @@ class TvLanServer private constructor(private val appContext: Context) {
             runCatching {
                 val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
                 val requestLine = reader.readLine() ?: return
+                val headers = HashMap<String, String>()
                 while (true) {
                     val line = reader.readLine()
                     if (line.isNullOrEmpty()) break
+                    val idx = line.indexOf(':')
+                    if (idx > 0) {
+                        headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+                    }
                 }
 
+                val reqParts = requestLine.split(' ')
+                val fullPath = reqParts.getOrNull(1).orEmpty()
                 val out = s.getOutputStream()
                 when {
                     requestLine.startsWith("GET /favicon.ico") -> {
@@ -528,28 +564,43 @@ class TvLanServer private constructor(private val appContext: Context) {
                         val body = JSONObject().apply {
                             put("app", "frost_tv_ime")
                             put("wsPort", WS_PORT)
-                            put("ip", resolveLanIpv4() ?: "")
+                            put("authRequired", true)
                         }.toString().toByteArray(Charsets.UTF_8)
                         val header = buildString {
                             append("HTTP/1.1 200 OK\r\n")
                             append("Content-Type: application/json; charset=utf-8\r\n")
                             append("Content-Length: ${body.size}\r\n")
-                            append("Access-Control-Allow-Origin: *\r\n")
+                            append("Cache-Control: no-store\r\n")
                             append("Connection: close\r\n\r\n")
                         }
                         out.write(header.toByteArray(Charsets.UTF_8))
                         out.write(body)
                     }
                     else -> {
-                        val header = buildString {
-                            append("HTTP/1.1 200 OK\r\n")
-                            append("Content-Type: text/html; charset=utf-8\r\n")
-                            append("Content-Length: ${htmlBytes.size}\r\n")
-                            append("Cache-Control: no-store\r\n")
-                            append("Connection: close\r\n\r\n")
+                        val candidateToken = headers["x-frost-token"]?.trim().orEmpty()
+                            .ifEmpty { extractQueryToken(fullPath) }
+                        if (!isTokenMatch(candidateToken)) {
+                            val body = "Forbidden: missing or invalid pairing token. Please scan the QR code on TV.".toByteArray(Charsets.UTF_8)
+                            val header = buildString {
+                                append("HTTP/1.1 403 Forbidden\r\n")
+                                append("Content-Type: text/plain; charset=utf-8\r\n")
+                                append("Content-Length: ${body.size}\r\n")
+                                append("Cache-Control: no-store\r\n")
+                                append("Connection: close\r\n\r\n")
+                            }
+                            out.write(header.toByteArray(Charsets.UTF_8))
+                            out.write(body)
+                        } else {
+                            val header = buildString {
+                                append("HTTP/1.1 200 OK\r\n")
+                                append("Content-Type: text/html; charset=utf-8\r\n")
+                                append("Content-Length: ${htmlBytes.size}\r\n")
+                                append("Cache-Control: no-store\r\n")
+                                append("Connection: close\r\n\r\n")
+                            }
+                            out.write(header.toByteArray(Charsets.UTF_8))
+                            out.write(htmlBytes)
                         }
-                        out.write(header.toByteArray(Charsets.UTF_8))
-                        out.write(htmlBytes)
                     }
                 }
                 out.flush()
@@ -631,7 +682,52 @@ class TvLanServer private constructor(private val appContext: Context) {
 
     fun getWebInputUrl(): String? {
         val ip = resolveLanIpv4() ?: return null
-        return "http://$ip:$HTTP_PORT"
+        return "http://$ip:$HTTP_PORT/?token=$pairingToken"
+    }
+
+    private fun isWsHandshakeAuthorized(handshake: ClientHandshake): Boolean {
+        val origin = handshake.getFieldValue("Origin")?.trim().orEmpty()
+        if (origin.isNotEmpty()) {
+            val host = handshake.getFieldValue("Host")?.trim()?.substringBefore(':')?.lowercase().orEmpty()
+            val originHost = runCatching { java.net.URI(origin).host?.lowercase().orEmpty() }.getOrDefault("")
+            if (host.isEmpty() || originHost != host) return false
+        }
+        val headerToken = handshake.getFieldValue("X-Frost-Token")?.trim().orEmpty()
+        val queryToken = extractQueryToken(handshake.resourceDescriptor.orEmpty())
+        val candidate = headerToken.ifEmpty { queryToken }
+        return isTokenMatch(candidate)
+    }
+
+    private fun isTokenMatch(candidate: String): Boolean {
+        val clean = candidate.trim().uppercase()
+        if (clean.isEmpty()) return false
+        return java.security.MessageDigest.isEqual(
+            clean.toByteArray(Charsets.UTF_8),
+            pairingToken.toByteArray(Charsets.UTF_8)
+        )
+    }
+
+    private fun extractQueryToken(resource: String): String {
+        val query = resource.substringAfter('?', "")
+        if (query.isEmpty()) return ""
+        for (pair in query.split('&')) {
+            val eq = pair.indexOf('=')
+            if (eq > 0 && pair.substring(0, eq) == "token") {
+                return android.net.Uri.decode(pair.substring(eq + 1)).trim()
+            }
+        }
+        return ""
+    }
+
+    private fun broadcastToAuthenticated(msg: String) {
+        val snapshot = authenticatedConns.toList()
+        for (conn in snapshot) {
+            if (conn.isOpen) {
+                runCatching { conn.send(msg) }
+            } else {
+                authenticatedConns.remove(conn)
+            }
+        }
     }
 
     fun broadcastShow(existingText: String, hint: String, action: Int) {
@@ -642,13 +738,13 @@ class TvLanServer private constructor(private val appContext: Context) {
             put("action", action)
         }.toString()
         lastShowPayload = msg
-        runCatching { wsServer?.broadcast(msg) }
+        broadcastToAuthenticated(msg)
     }
 
     fun broadcastHide() {
         lastShowPayload = null
         val msg = JSONObject().put("type", "HIDE").toString()
-        runCatching { wsServer?.broadcast(msg) }
+        broadcastToAuthenticated(msg)
     }
 
     @Synchronized
@@ -656,6 +752,7 @@ class TvLanServer private constructor(private val appContext: Context) {
         running = false
         wsHealthy = false
         lastShowPayload = null
+        authenticatedConns.clear()
         if (activeInstance === this) activeInstance = null
         unregisterSystemMonitors()
         unregisterNsdService()
@@ -767,7 +864,8 @@ private const val WEB_CLIENT_HTML = """
   </div>
 
 <script>
-  const wsUrl = "ws://" + location.hostname + ":45455";
+  const pairToken = new URLSearchParams(location.search).get("token") || "";
+  const wsUrl = "ws://" + location.hostname + ":45455/?token=" + encodeURIComponent(pairToken);
   const box = document.getElementById("box");
   const dot = document.getElementById("dot");
   const statusEl = document.getElementById("status");
@@ -807,8 +905,12 @@ private const val WEB_CLIENT_HTML = """
         }
       } catch (_) {}
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       dot.classList.remove("ok");
+      if (ev && ev.code === 4003) {
+        statusEl.textContent = "安全配对码无效，请重新扫描电视上的二维码";
+        return;
+      }
       statusEl.textContent = "连接断开，重连中...";
       setTimeout(connect, 1500);
     };

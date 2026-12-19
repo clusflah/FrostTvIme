@@ -66,7 +66,7 @@ class TvAccessibilityService : AccessibilityService() {
             if (!imeActive) {
                 val src = ev.source ?: return
                 try {
-                    if (src.isEditable && src.isFocused) {
+                    if (src.isEditable && src.isFocused && !src.isPassword) {
                         val existing = src.text?.toString() ?: ""
                         val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             src.hintText?.toString() ?: "在电视上输入..."

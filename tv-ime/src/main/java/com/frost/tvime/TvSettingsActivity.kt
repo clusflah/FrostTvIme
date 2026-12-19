@@ -520,14 +520,15 @@ class TvSettingsActivity : Activity() {
             lanUrlTv.text = "请将电视连接至家庭 Wi-Fi 或有线网络"
             updateQrCode(null)
         } else {
-            val webUrl = "http://$ip:${TvLanServer.HTTP_PORT}"
+            val pairToken = TvLanServer.getOrCreatePairingToken(this)
+            val webUrl = "http://$ip:${TvLanServer.HTTP_PORT}/?token=$pairToken"
             updateQrCode(webUrl)
             lanStatusTv.text = when {
                 clients > 0 -> "联动已连接 ($clients 台手机) · IP $ip"
                 !selected && !a11yOn -> "本机 IP：$ip（设为默认或开启无障碍后后台常驻）"
                 else -> "联动待命中 ($ip) · 手机自动发现就绪"
             }
-            lanUrlTv.text = "扫码网页遥控：$webUrl\n自动发现：UDP ${TvLanServer.UDP_PORT} + mDNS / WS ${TvLanServer.WS_PORT}"
+            lanUrlTv.text = "安全配对码：$pairToken\n扫码网页遥控：http://$ip:${TvLanServer.HTTP_PORT}\n自动发现：UDP ${TvLanServer.UDP_PORT} + mDNS / WS ${TvLanServer.WS_PORT}"
         }
     }
 

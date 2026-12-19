@@ -109,6 +109,7 @@ class TvCompanionService : Service() {
     @Volatile private var wsConnectStartedMs = 0L
     @Volatile private var wsOpen = false
     @Volatile private var connectedTvIp: String? = null
+    @Volatile private var authRejectedKey: String? = null
     @Volatile private var lastPongMs: Long = 0L
     @Volatile var tvCapabilities: TvRemoteCapabilities = TvRemoteCapabilities()
         private set
@@ -232,7 +233,7 @@ class TvCompanionService : Service() {
                                 val tvIp = packet.address?.hostAddress ?: continue
                                 HomeWifiMonitor.saveLastTvEndpoint(this@TvCompanionService, tvIp, port)
                                 resetStaleConnectLockIfNeeded()
-                                if (!wsConnectingOrConnected) {
+                                if (!wsConnectingOrConnected && authRejectedKey != "$tvIp:${HomeWifiMonitor.getPairingToken(this@TvCompanionService)}") {
                                     connectTvWebSocket(wifiNetwork, tvIp, port)
                                 }
                             }
@@ -380,11 +381,17 @@ class TvCompanionService : Service() {
             .socketFactory(wifiNetwork.socketFactory)
             .build()
 
-        val req = Request.Builder().url("ws://$tvIp:$port").build()
+        val pairToken = HomeWifiMonitor.getPairingToken(this)
+        val reqBuilder = Request.Builder().url("ws://$tvIp:$port")
+        if (pairToken.isNotEmpty()) {
+            reqBuilder.header("X-Frost-Token", pairToken)
+        }
+        val req = reqBuilder.build()
         ws = wifiClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 wsOpen = true
                 connectedTvIp = tvIp
+                authRejectedKey = null
                 lastPongMs = System.currentTimeMillis()
                 HomeWifiMonitor.saveLastTvEndpoint(this@TvCompanionService, tvIp, port)
 
@@ -426,7 +433,13 @@ class TvCompanionService : Service() {
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                handleSocketDisconnected(webSocket, "家庭 Wi-Fi 待命中 · 等待电视唤醒")
+                val status = if (code == 4003) {
+                    authRejectedKey = "$tvIp:$pairToken"
+                    "电视拒绝连接：请点击「重连/配对」填写电视安全配对码"
+                } else {
+                    "家庭 Wi-Fi 待命中 · 等待电视唤醒"
+                }
+                handleSocketDisconnected(webSocket, status)
             }
         })
     }
@@ -453,6 +466,7 @@ class TvCompanionService : Service() {
      * 4. 若路由器重分配了电视 IP 导致连不上，立即并发扫描当前 /24 局域网网段秒寻新电视！
      */
     fun ensureQuickConnect(forceScan: Boolean = false) {
+        if (forceScan) authRejectedKey = null
         wifiMonitor.recheckCurrent(forceCallback = false)
         val wifiNet = wifiMonitor.getActiveWifiNetwork() ?: return
         if (!listeningWifi || !udpLoopAlive || udpSocket?.isClosed != false) {
@@ -470,6 +484,7 @@ class TvCompanionService : Service() {
     }
 
     fun connectToSpecificIp(ip: String, port: String = "$DEFAULT_WS_PORT") {
+        authRejectedKey = null
         HomeWifiMonitor.setManualTvIp(this, ip)
         wifiMonitor.recheckCurrent(forceCallback = false)
         val wifiNet = wifiMonitor.getActiveWifiNetwork() ?: return

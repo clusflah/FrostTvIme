@@ -29,6 +29,7 @@ class HomeWifiMonitor(
         private const val KEY_ADB_PORT = "adb_port"
         private const val KEY_REAL_SWIPE_MODE = "touchpad_real_swipe_mode"
         private const val KEY_REMOTE_STYLE = "remote_panel_style"
+        private const val KEY_PAIR_TOKEN = "tv_pair_token"
 
         fun isForceNotificationMode(ctx: Context): Boolean =
             ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -110,6 +111,17 @@ class HomeWifiMonitor(
         fun setDpadGridStyle(ctx: Context, useDpad: Boolean) {
             ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_REMOTE_STYLE, if (useDpad) "dpad" else "touchpad").apply()
+        }
+
+        fun getPairingToken(ctx: Context): String =
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_PAIR_TOKEN, "")?.trim()?.uppercase().orEmpty()
+
+        fun setPairingToken(ctx: Context, token: String?) {
+            val clean = token?.trim()?.uppercase().orEmpty()
+            val edit = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            if (clean.isEmpty()) edit.remove(KEY_PAIR_TOKEN) else edit.putString(KEY_PAIR_TOKEN, clean)
+            edit.apply()
         }
     }
 
